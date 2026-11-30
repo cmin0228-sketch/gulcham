@@ -223,6 +223,50 @@ async function callGemini(sentence, mode, apiKey, context) {
       });
 
       if (!response.ok) {
+        if (response.status === 429) {
+          console.warn(`Gemini (${model}) rate limited (429), waiting 1.5s and retrying...`);
+          await new Promise(r => setTimeout(r, 1500));
+          const retryRes = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+              systemInstruction: { parts: [{ text: systemInstruction }] },
+              generationConfig: {
+                responseMimeType: 'application/json',
+                temperature: 0.1,
+              },
+            }),
+          });
+          if (retryRes.ok) {
+            const data = await retryRes.json();
+            const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (text) {
+              const parsed = JSON.parse(text);
+              if (mode === 'advice') {
+                return {
+                  mode: 'advice',
+                  advice: {
+                    issues: Array.isArray(parsed.issues) ? parsed.issues : ['표현 검토 필요'],
+                    explanation: parsed.explanation || '',
+                    actionableHint: parsed.actionableHint || '',
+                  },
+                  reason: parsed.explanation || '문장 진단 결과입니다.',
+                };
+              } else {
+                let cleanText = (parsed.revised_text || parsed.suggestedText || sentence).trim();
+                cleanText = cleanText.replace(/^["'“”]+|["'“”]+$/g, '').trim();
+                return {
+                  mode: 'rewrite',
+                  suggestedText: cleanText,
+                  revised_text: cleanText,
+                  reason: parsed.reason || '자연스럽게 다듬었습니다.',
+                  changes: Array.isArray(parsed.changes) ? parsed.changes : [],
+                };
+              }
+            }
+          }
+        }
         const errorText = await response.text();
         lastError = new Error(`Gemini (${model}) error: ${response.status} ${errorText}`);
         console.warn(`Gemini (${model}) failed with ${response.status}, trying next model...`);
@@ -404,6 +448,10 @@ async function callOpenAI(sentence, mode, apiKey, context) {
   }
 }
 
-app.listen(port, () => {
-  console.log(`Geulchim backend server running on http://localhost:${port}`);
-});
+if (!process.env.VERCEL) {
+  app.listen(port, () => {
+    console.log(`Geulchim backend server running on http://localhost:${port}`);
+  });
+}
+
+export default app;
