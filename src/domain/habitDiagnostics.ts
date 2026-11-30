@@ -1,5 +1,16 @@
 import { SentenceCard } from '../types';
 
+export interface SentenceAdverbIssue {
+  sentenceId: string;
+  index: number;
+  adverbs: string[];
+  count: number;
+  hasCluster: boolean;
+  overusedInDoc: string[];
+  errorTypes: string[];
+  suggestedAction?: string;
+}
+
 export interface HabitMetrics {
   healthScore: number; // 0 ~ 100
   summaryFeedback: string;
@@ -24,6 +35,12 @@ export interface HabitMetrics {
     adverbs: string[];
     text: string;
   }>;
+  sentenceAdverbIssues: Record<string, SentenceAdverbIssue>;
+  groupStats: {
+    degreeCount: number;
+    comparativeCount: number;
+    fillerCount: number;
+  };
 
   // 3. Repeated Words (Vocabulary)
   repeatedKeywords: Array<{
@@ -40,11 +57,18 @@ export interface HabitMetrics {
   }>;
 }
 
+// Grouped Korean intensifiers for granular diagnostics
+export const INTENSIFIER_GROUPS = {
+  degree: ['정말', '진짜', '너무', '매우', '굉장히', '상당히', '대단히', '무척', '아주', '완전', '엄청', '몹시', '되게', '참'],
+  comparative: ['훨씬', '더욱', '더', '점점', '갈수록', '점차'],
+  filler: ['그냥', '막', '약간', '좀', '솔직히', '사실', '결과적으로']
+};
+
 // Common Korean intensifier adverbs that dilute writing impact when overused
 export const COMMON_INTENSIFIERS = [
-  '진짜', '정말', '너무', '되게', '완전', '엄청',
-  '무척', '굉장히', '대단히', '매우', '아주', '참',
-  '몹시', '그냥', '막', '약간', '좀', '솔직히'
+  ...INTENSIFIER_GROUPS.degree,
+  ...INTENSIFIER_GROUPS.comparative,
+  ...INTENSIFIER_GROUPS.filler
 ];
 
 // Korean stop words to exclude from keyword repetition tracking
@@ -89,6 +113,12 @@ export function analyzeWritingHabits(cards: SentenceCard[]): HabitMetrics {
       adverbFrequency: {},
       totalAdverbCount: 0,
       adverbClusters: [],
+      sentenceAdverbIssues: {},
+      groupStats: {
+        degreeCount: 0,
+        comparativeCount: 0,
+        fillerCount: 0,
+      },
       repeatedKeywords: [],
       unpunctuatedSentences: [],
     };
@@ -213,6 +243,66 @@ export function analyzeWritingHabits(cards: SentenceCard[]): HabitMetrics {
     summaryFeedback = '동일한 어휘가 짧은 간격으로 자주 반복됩니다. 유의어나 대명사로 다듬으면 글이 풍성해집니다.';
   }
 
+  // Group statistics
+  const groupStats = {
+    degreeCount: 0,
+    comparativeCount: 0,
+    fillerCount: 0,
+  };
+
+  Object.entries(adverbFrequency).forEach(([adv, count]) => {
+    if (INTENSIFIER_GROUPS.degree.includes(adv)) {
+      groupStats.degreeCount += count;
+    } else if (INTENSIFIER_GROUPS.comparative.includes(adv)) {
+      groupStats.comparativeCount += count;
+    } else if (INTENSIFIER_GROUPS.filler.includes(adv)) {
+      groupStats.fillerCount += count;
+    }
+  });
+
+  // Calculate detailed sentence-level adverb issues for each sentence
+  const sentenceAdverbIssues: Record<string, SentenceAdverbIssue> = {};
+  cards.forEach((card, idx) => {
+    const text = card.currentText.trim();
+    const matchedAdverbs: string[] = [];
+    COMMON_INTENSIFIERS.forEach(adv => {
+      const regex = new RegExp(`(^|\\s)${adv}(\\s|$|[은는이가을를도,])`, 'g');
+      if (regex.test(text)) {
+        matchedAdverbs.push(adv);
+      }
+    });
+
+    if (matchedAdverbs.length > 0) {
+      const hasCluster = matchedAdverbs.length >= 2;
+      const overusedInDoc = matchedAdverbs.filter(adv => (adverbFrequency[adv] || 0) >= 2);
+      const errorTypes: string[] = [];
+      if (hasCluster) {
+        errorTypes.push(`부사 군집 (${matchedAdverbs.length}개 밀집)`);
+      }
+      if (overusedInDoc.length > 0) {
+        errorTypes.push(`문서 내 빈도 과다 (${overusedInDoc.map(w => `${w} ${adverbFrequency[w]}회`).join(', ')})`);
+      }
+
+      let suggestedAction: string | undefined;
+      if (hasCluster) {
+        suggestedAction = `이 문장에 강조 부사 [${matchedAdverbs.join(', ')}]가 과도하게 밀집되어 있습니다. 1개 이하로 줄이거나 삭제하세요.`;
+      } else if (overusedInDoc.length > 0) {
+        suggestedAction = `문서 전체에서 [${overusedInDoc.map(w => `${w}(${adverbFrequency[w]}회)`).join(', ')}]가 반복 사용되었습니다. 불필요한 경우 삭제하거나 간결하게 다듬으세요.`;
+      }
+
+      sentenceAdverbIssues[card.id] = {
+        sentenceId: card.id,
+        index: idx + 1,
+        adverbs: matchedAdverbs,
+        count: matchedAdverbs.length,
+        hasCluster,
+        overusedInDoc,
+        errorTypes,
+        suggestedAction,
+      };
+    }
+  });
+
   return {
     healthScore: score,
     summaryFeedback,
@@ -222,6 +312,8 @@ export function analyzeWritingHabits(cards: SentenceCard[]): HabitMetrics {
     adverbFrequency,
     totalAdverbCount,
     adverbClusters,
+    sentenceAdverbIssues,
+    groupStats,
     repeatedKeywords: repeatedKeywords.slice(0, 6),
     unpunctuatedSentences,
   };

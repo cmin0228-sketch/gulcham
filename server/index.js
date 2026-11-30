@@ -196,6 +196,28 @@ async function callGemini(sentence, mode, apiKey, context) {
 }`;
 
   let prompt = '';
+  if (context?.adverbDiagnostics && context.adverbDiagnostics.adverbsInSentence?.length > 0) {
+    const diag = context.adverbDiagnostics;
+    prompt += `[⚡ 부사 및 반복 표현 진단 시스템 연동 결과 (최우선 수정 반영 대상)]\n`;
+    prompt += `- 현재 문장에서 감지된 부사: [${diag.adverbsInSentence.join(', ')}]\n`;
+    if (diag.sentenceHasCluster) {
+      prompt += `- ⚠️ [부사 군집 경보]: 이 문장에 강조 부사가 ${diag.adverbsInSentence.length}개 밀집되어 문장이 매우 무겁습니다. 반드시 0~1개 이하로 대폭 축소하거나 삭제하세요.\n`;
+    }
+    if (diag.documentAdverbStats && diag.documentAdverbStats.length > 0) {
+      const statsStr = diag.documentAdverbStats
+        .map(s => `'${s.word}'(문서 내 총 ${s.count}회 등장${s.isOverused ? ' - 과다 반복 경고' : ''})`)
+        .join(', ');
+      prompt += `- 문서 전체 등장 통계: ${statsStr}\n`;
+    }
+    if (diag.errorTypes && diag.errorTypes.length > 0) {
+      prompt += `- 진단된 오류 유형: ${diag.errorTypes.join(', ')}\n`;
+    }
+    if (diag.suggestedAction) {
+      prompt += `- 시스템 권장 조치: ${diag.suggestedAction}\n`;
+    }
+    prompt += `※ 지침: 위 진단에서 지적된 부사 표현을 '최우선 검토 대상'으로 삼아 적극 수정하세요. 문맥상 핵심 감정을 전달하는 1개 외에는 과감히 삭제하거나 간결하게 다듬으세요.\n\n`;
+  }
+
   if (context?.paragraphText) {
     prompt += `[참고 문맥 (해당 문단 전체 - 작성자의 원래 어조/문체 파악 및 문단 전체의 중복 어휘/부사 남용 파악용)]\n${context.paragraphText}\n(※ 참고 문맥은 글쓴이의 어조와 문체, 문단 전체에서 반복 남발되는 부사를 파악하기 위한 자료입니다. [수정 대상 문장]만 수정하여 반환하세요.)\n\n`;
   } else if (context?.prevSentence || context?.nextSentence) {
@@ -393,6 +415,28 @@ async function callOpenAI(sentence, mode, apiKey, context) {
 }`;
 
   let userPrompt = '';
+  if (context?.adverbDiagnostics && context.adverbDiagnostics.adverbsInSentence?.length > 0) {
+    const diag = context.adverbDiagnostics;
+    userPrompt += `[⚡ 부사 및 반복 표현 진단 시스템 연동 결과 (최우선 수정 반영 대상)]\n`;
+    userPrompt += `- 현재 문장에서 감지된 부사: [${diag.adverbsInSentence.join(', ')}]\n`;
+    if (diag.sentenceHasCluster) {
+      userPrompt += `- ⚠️ [부사 군집 경보]: 이 문장에 강조 부사가 ${diag.adverbsInSentence.length}개 밀집되어 문장이 매우 무겁습니다. 반드시 0~1개 이하로 대폭 축소하거나 삭제하세요.\n`;
+    }
+    if (diag.documentAdverbStats && diag.documentAdverbStats.length > 0) {
+      const statsStr = diag.documentAdverbStats
+        .map(s => `'${s.word}'(문서 내 총 ${s.count}회 등장${s.isOverused ? ' - 과다 반복 경고' : ''})`)
+        .join(', ');
+      userPrompt += `- 문서 전체 등장 통계: ${statsStr}\n`;
+    }
+    if (diag.errorTypes && diag.errorTypes.length > 0) {
+      userPrompt += `- 진단된 오류 유형: ${diag.errorTypes.join(', ')}\n`;
+    }
+    if (diag.suggestedAction) {
+      userPrompt += `- 시스템 권장 조치: ${diag.suggestedAction}\n`;
+    }
+    userPrompt += `※ 지침: 위 진단에서 지적된 부사 표현을 '최우선 검토 대상'으로 삼아 적극 수정하세요. 문맥상 핵심 감정을 전달하는 1개 외에는 과감히 삭제하거나 간결하게 다듬으세요.\n\n`;
+  }
+
   if (context?.paragraphText) {
     userPrompt += `[참고 문맥 (해당 문단 전체 - 작성자의 원래 어조/문체 파악 및 문단 전체의 중복 어휘/부사 남용 파악용)]\n${context.paragraphText}\n(※ 참고 문맥은 글쓴이의 어조와 문체, 문단 전체에서 반복 남발되는 부사를 파악하기 위한 자료입니다. [수정 대상 문장]만 수정하여 반환하세요.)\n\n`;
   }

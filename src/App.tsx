@@ -254,10 +254,24 @@ export const App: React.FC = () => {
     const paragraphCards = cards.filter(c => c.paragraphIndex === targetCard.paragraphIndex);
     const paragraphText = paragraphCards.map(c => c.currentText).join(' ');
 
+    const adverbIssue = habitMetrics.sentenceAdverbIssues?.[targetCard.id];
+    const adverbDiagnostics = adverbIssue ? {
+      adverbsInSentence: adverbIssue.adverbs,
+      sentenceHasCluster: adverbIssue.hasCluster,
+      documentAdverbStats: adverbIssue.adverbs.map(adv => ({
+        word: adv,
+        count: habitMetrics.adverbFrequency[adv] || 1,
+        isOverused: (habitMetrics.adverbFrequency[adv] || 0) >= 2 || adverbIssue.hasCluster,
+      })),
+      errorTypes: adverbIssue.errorTypes,
+      suggestedAction: adverbIssue.suggestedAction,
+    } : undefined;
+
     const context = {
       prevSentence: prevCard?.currentText,
       nextSentence: nextCard?.currentText,
       paragraphText,
+      adverbDiagnostics,
     };
 
     try {

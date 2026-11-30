@@ -50,10 +50,25 @@ export interface DocumentState {
   lastUpdatedAt: number;
 }
 
+export interface DocumentAdverbStat {
+  word: string;
+  count: number;
+  isOverused: boolean;
+}
+
+export interface AdverbDiagnosticInfo {
+  adverbsInSentence: string[];
+  sentenceHasCluster: boolean;
+  documentAdverbStats: DocumentAdverbStat[];
+  errorTypes: string[];
+  suggestedAction?: string;
+}
+
 export interface SentenceContext {
   prevSentence?: string;
   nextSentence?: string;
   paragraphText?: string;
+  adverbDiagnostics?: AdverbDiagnosticInfo;
 }
 
 export interface AIServiceResponse {
