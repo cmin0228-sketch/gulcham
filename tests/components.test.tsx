@@ -21,7 +21,7 @@ describe('글침 컴포넌트 및 인터랙션 테스트', () => {
 
     // Textarea should contain text
     const textarea = screen.getByPlaceholderText('퇴고하고 싶은 글을 이곳에 붙여넣거나 직접 작성해 보세요.');
-    expect((textarea as HTMLTextAreaElement).value).toContain('전시를 보러 갔다');
+    expect((textarea as HTMLTextAreaElement).value).toContain('전시회를 보러 갔다');
 
     // 3. Click "문장별 분석하기"
     const analyzeBtn = screen.getByRole('button', { name: /문장별 분석하기/ });

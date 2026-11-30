@@ -217,9 +217,9 @@ export const HabitDashboard: React.FC<HabitDashboardProps> = ({
                         '{kw.word}' ({kw.count}회 반복)
                       </span>
                       <div className="flex items-center gap-1">
-                        {kw.sentenceIndices.slice(0, 4).map((idx) => (
+                        {kw.sentenceIndices.slice(0, 4).map((idx, i) => (
                           <span
-                            key={idx}
+                            key={`${kw.word}_${idx}_${i}`}
                             className="px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 text-[10px] font-semibold"
                           >
                             #{idx}
