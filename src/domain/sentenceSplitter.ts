@@ -154,6 +154,87 @@ export interface SplitOptions {
 }
 
 /**
+ * 공통 문장 분할 함수.
+ * 마침표가 문장 종료가 아닌 경우(소수점, 영문 약어, 따옴표/괄호 내부, 말줄임표,
+ * 마침표 뒤에 공백 없이 한글/숫자가 바로 이어지는 경우)에는 경계로 판단하지 않는다.
+ * 판단이 애매할 때는 원문을 보존하는 쪽을 우선한다.
+ */
+const SENTENCE_END_CHARS = '.!?。！？';
+
+function isLatinLetter(ch: string): boolean {
+  return /[A-Za-z]/.test(ch);
+}
+
+function isSentenceBoundaryAt(
+  text: string,
+  segStart: number,
+  dotIdx: number,
+  endIdx: number,
+  next: string
+): boolean {
+  const ch = text[dotIdx];
+  if (ch !== '.') return true; // ! ? 。 ！ ？ 는 항상 문장 끝
+  if (!next) return true; // 문서 끝
+
+  const prev = dotIdx > 0 ? text[dotIdx - 1] : '';
+  const prevPrev = dotIdx > 1 ? text[dotIdx - 2] : '';
+
+  // 소수점 (3.14, 42.195)
+  if (/\d/.test(prev) && /\d/.test(next)) return false;
+
+  // 영문 약어 (U.S., U.S.A.) — 한 글자 뒤에 붙은 온점
+  if (isLatinLetter(prev) && !isLatinLetter(prevPrev)) return false;
+  // 온점으로 연결된 영문 표기 (예: 도메인, 약어 연결)
+  if (isLatinLetter(prev) && isLatinLetter(next)) return false;
+
+  // 마침표 뒤에 공백/줄바꿈 없이 한글이나 숫자가 바로 이어지면 경계로 보지 않음
+  if (/[가-힣0-9]/.test(next)) return false;
+
+  // 쉼표 등 다른 문장부호가 바로 이어지면 원문 보존
+  if (next === ',' || next === '、') return false;
+
+  // 공백/줄바꿈/닫는 따옴표 등이 이어질 때: 따옴표·괄호 스코프 확인
+  return !hasUnclosedScope(text.slice(segStart, endIdx + 1));
+}
+
+export function splitSentences(text: string): string[] {
+  const result: string[] = [];
+  const push = (raw: string) => {
+    const trimmed = raw.trim();
+    if (trimmed) result.push(trimmed);
+  };
+  if (!text) return result;
+
+  const len = text.length;
+  let start = 0;
+  let i = 0;
+  while (i < len) {
+    const ch = text[i];
+    if (ch === '\n') {
+      push(text.slice(start, i));
+      start = i + 1;
+      i += 1;
+      continue;
+    }
+    if (!SENTENCE_END_CHARS.includes(ch)) {
+      i += 1;
+      continue;
+    }
+    // 말줄임표와 연속 문장부호(!?, ...)는 하나의 단위로 소비
+    let j = i;
+    while (j + 1 < len && SENTENCE_END_CHARS.includes(text[j + 1])) j += 1;
+    const next = j + 1 < len ? text[j + 1] : '';
+    if (isSentenceBoundaryAt(text, start, i, j, next)) {
+      push(text.slice(start, j + 1));
+      start = j + 1;
+    }
+    i = j + 1;
+  }
+  push(text.slice(start));
+  return result;
+}
+
+/**
  * Splits Korean text into sentence objects while preserving paragraph boundaries.
  * Features:
  * 1. Skips leading, trailing, and inter-paragraph empty lines completely.
@@ -164,6 +245,8 @@ export interface SplitOptions {
  * 6. Conversational Run-on Detection: Recognizes '~네요', '~거예요', '~어요', '~습니다', '~구요' etc.
  * 7. Ellipsis Splitting: Handles '...아닌듯' style casual trailing thoughts.
  * 8. Preserves decimal numbers (e.g. 42.195km, 3.14%) and parenthetical expressions.
+ * 9. Uses the shared splitSentences() for boundary decisions (no-space periods,
+ *    abbreviations, quote interiors, ellipses).
  */
 export function splitIntoSentenceCards(text: string, options: SplitOptions = { conversationalSplit: true }): SentenceCard[] {
   if (!text || !text.trim()) {
@@ -182,38 +265,23 @@ export function splitIntoSentenceCards(text: string, options: SplitOptions = { c
     // Must contain at least one valid Korean, alphabet, or number character
     if (!trimmedPara || !/[가-힣A-Za-z0-9]/.test(trimmedPara)) return;
 
-    let rawSentences: string[] = [];
+    // Shared boundary logic: decimals, abbreviations, quote interiors,
+    // ellipses and no-space periods are handled inside splitSentences.
+    let rawSentences: string[] = splitSentences(trimmedPara);
 
-    if (typeof Intl !== 'undefined' && (Intl as any).Segmenter) {
-      const segmenter = new (Intl as any).Segmenter('ko', { granularity: 'sentence' });
-      const rawSegments: string[] = Array.from(segmenter.segment(trimmedPara)).map((s: any) => s.segment);
-
-      for (let i = 0; i < rawSegments.length; i++) {
-        const seg = rawSegments[i];
-        const trimmedSeg = seg.trim();
-        const prev = rawSentences[rawSentences.length - 1] || '';
-
-        // Condition 1: Previous accumulated sentence has an unclosed quote or bracket
-        const unclosed = hasUnclosedScope(prev);
-
-        // Condition 2: Current segment starts with a quotation particle or postposition
-        const isQuoteParticle = /^(?:["'”’』」]?\s*(?:라고|라며|라는|하며|하고|이라며|이란|면서|등|조차|마저|뿐|도|은|는|이|가|을|를)(?=[\s,.]|$))/.test(trimmedSeg);
-
-        // Condition 3: Stray punctuation
-        const isStrayPunct = /^[.,!?:;~]+$/.test(trimmedSeg);
-
-        if (rawSentences.length > 0 && (unclosed || isQuoteParticle || isStrayPunct)) {
-          rawSentences[rawSentences.length - 1] += seg;
-        } else {
-          rawSentences.push(seg);
-        }
+    // Safety merge: a segment starting with a quotation particle or stray
+    // punctuation is re-attached to the previous sentence.
+    rawSentences = rawSentences.filter((seg, idx) => {
+      const trimmedSeg = seg.trim();
+      const prev = rawSentences[idx - 1] || '';
+      const isQuoteParticle = /^(?:["'”’』」]?\s*(?:라고|라며|라는|하며|하고|이라며|이란|면서|등|조차|마저|뿐|도|은|는|이|가|을|를)(?=[\s,.]|$))/.test(trimmedSeg);
+      const isStrayPunct = /^[.,!?:;~]+$/.test(trimmedSeg);
+      if (idx > 0 && (isQuoteParticle || isStrayPunct)) {
+        rawSentences[idx - 1] = prev + seg;
+        return false;
       }
-    } else {
-      // Regex fallback
-      const regex = /[^.!?。！？\r\n]+(?:(?:\.{3,}|[.!?。！？]+)(?=["'』」\s]|$)|$)/g;
-      const rawMatches = trimmedPara.match(regex);
-      rawSentences = rawMatches ? Array.from(rawMatches) : [trimmedPara];
-    }
+      return true;
+    });
 
     // Secondary pass: Conversational run-on splitting if enabled
     let refinedSentences: string[] = [];

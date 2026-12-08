@@ -71,6 +71,45 @@ export const COMMON_INTENSIFIERS = [
   ...INTENSIFIER_GROUPS.filler
 ];
 
+/**
+ * 강조 부사 반복 횟수 계산.
+ * 띄어쓰기된 반복("너무 너무")과 붙여쓴 반복("너무너무", "너무너무너무")을 모두 인식하고,
+ * 개별 반복 횟수를 합산한다 (예: 너무너무너무 + 너무너무 = 5회).
+ * 단, 한 표현을 중복 계산하지 않는다(긴 매치 우선 소비).
+ */
+export function countIntensifierOccurrences(text: string, adv: string): number {
+  // 기본 정규식은 붙여쓴 형태(예: '완전한' 안의 '완전')까지 잡아버리므로,
+  // 직접 스캔하면서 뒤에 한글 조사/어미가 아닌 경우만 소비한다.
+  let count = 0;
+  let idx = text.indexOf(adv);
+  while (idx !== -1) {
+    const before = idx > 0 ? text[idx - 1] : '';
+    const after = text[idx + adv.length] || '';
+
+    // 앞이 한글(완전한 용어 일부)이면 소비하지 않음
+    const beforeIsHangul = /[가-힣]/.test(before);
+    // 뒤가 한글이면 '완전한'처럼 조사/어미가 붙은 형태 — 단, 동일 부사가 반복으로 이어지는 경우는 통과
+    const afterIsContinuation = /[가-힣]/.test(after) && !text.startsWith(adv, idx + adv.length);
+    const afterIsNextRepeat = text.startsWith(adv, idx + adv.length);
+
+    if (!beforeIsHangul && (!afterIsContinuation || afterIsNextRepeat)) {
+      // 후보 발견: 연속 반복 단위 전체를 하나로 소비
+      let unitStart = idx;
+      let unitEnd = idx + adv.length;
+      while (text.startsWith(adv, unitEnd)) {
+        unitEnd += adv.length;
+      }
+      const repeats = (unitEnd - unitStart) / adv.length;
+      count += repeats;
+      idx = unitEnd;
+      continue;
+    }
+
+    idx = text.indexOf(adv, idx + 1);
+  }
+  return count;
+}
+
 // Korean stop words to exclude from keyword repetition tracking
 const STOP_WORDS = new Set([
   '이', '그', '저', '것', '수', '등', '때', '곳', '말', '일',
@@ -148,14 +187,11 @@ export function analyzeWritingHabits(cards: SentenceCard[]): HabitMetrics {
       });
     }
 
-    // 2. Intensifier adverb check
+    // 2. Intensifier adverb check (includes glued repetitions like 너무너무너무)
     const matchedAdverbsInSentence: string[] = [];
     COMMON_INTENSIFIERS.forEach(adv => {
-      // Word boundary or particle boundary
-      const regex = new RegExp(`(^|\\s)${adv}(\\s|$|[은는이가을를도])`, 'g');
-      const matches = text.match(regex);
-      if (matches) {
-        const count = matches.length;
+      const count = countIntensifierOccurrences(text, adv);
+      if (count > 0) {
         adverbFrequency[adv] = (adverbFrequency[adv] || 0) + count;
         for (let i = 0; i < count; i++) {
           matchedAdverbsInSentence.push(adv);
@@ -266,8 +302,7 @@ export function analyzeWritingHabits(cards: SentenceCard[]): HabitMetrics {
     const text = card.currentText.trim();
     const matchedAdverbs: string[] = [];
     COMMON_INTENSIFIERS.forEach(adv => {
-      const regex = new RegExp(`(^|\\s)${adv}(\\s|$|[은는이가을를도,])`, 'g');
-      if (regex.test(text)) {
+      if (countIntensifierOccurrences(text, adv) > 0) {
         matchedAdverbs.push(adv);
       }
     });
